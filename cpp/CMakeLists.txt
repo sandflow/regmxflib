@@ -1,67 +1,77 @@
-cmake_minimum_required (VERSION 3.5)
-project (regxmllibc)
+cmake_minimum_required(VERSION 3.16)
+project(regxmllibc LANGUAGES CXX)
 
-include(FindXercesC)
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+include(CTest)
+
+# Xerces-C++ can come from the system (e.g. apt, Homebrew) or from vcpkg (see vcpkg.json)
 find_package(XercesC REQUIRED)
-include_directories( ${XercesC_INCLUDE_DIR}
-						src/main/cpp
-					)
 
+#library
 
-file(GLOB_RECURSE SRC_FILES src/main/cpp/*.cpp src/main/cpp/*.h )
+file(GLOB_RECURSE SRC_FILES src/main/cpp/*.cpp src/main/cpp/*.h)
 add_library(${PROJECT_NAME} ${SRC_FILES})
-install(TARGETS ${PROJECT_NAME} LIBRARY DESTINATION lib ARCHIVE DESTINATION lib)
+add_library(${PROJECT_NAME}::${PROJECT_NAME} ALIAS ${PROJECT_NAME})
 
-target_link_libraries ( ${PROJECT_NAME} ${XercesC_LIBRARY} )
+# the public headers include Xerces-C++ headers, which require C++11 as of Xerces-C++ 3.2
+target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_11)
+target_include_directories(${PROJECT_NAME} PUBLIC
+	$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/main/cpp>
+	$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+target_link_libraries(${PROJECT_NAME} PUBLIC XercesC::XercesC)
 
-foreach(source IN LISTS SRC_FILES)
-	file(RELATIVE_PATH rel_source ${CMAKE_CURRENT_SOURCE_DIR}/src/main/cpp/com/ ${source})
-    get_filename_component(source_path ${rel_source} DIRECTORY)
-    string(REPLACE "\\" "/" source_path_msvc "${source_path}")
-    source_group("${source_path_msvc}" FILES "${source}")
-endforeach()
-
+source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR}/src/main/cpp/com FILES ${SRC_FILES})
 
 #tools
 
 add_executable(RegXMLDump src/tools/RegXMLDump.cpp)
-set_target_properties(RegXMLDump PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
-target_link_libraries(RegXMLDump ${PROJECT_NAME} ${XercesC_LIBRARY})
-
+target_compile_features(RegXMLDump PRIVATE cxx_std_17)
+target_link_libraries(RegXMLDump PRIVATE ${PROJECT_NAME})
 
 #unit tests
 
-enable_testing()
+if(BUILD_TESTING)
 
-include(CTest)
+	# test fixtures are shared with the other language implementations; see /test-resources and /resources
+	set(TEST_RESOURCES_DIR "${CMAKE_CURRENT_BINARY_DIR}/resources")
+	file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/../test-resources/" DESTINATION "${TEST_RESOURCES_DIR}")
+	file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/../resources/registers" "${CMAKE_CURRENT_SOURCE_DIR}/../resources/regxml-dicts" DESTINATION "${TEST_RESOURCES_DIR}")
 
-file( GLOB_RECURSE UNIT_TESTS src/test/cpp/*.cpp )
+	file(GLOB_RECURSE UNIT_TESTS src/test/cpp/*.cpp)
 
-# test fixtures are shared with the other language implementations; see /test-resources and /resources
-file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/../test-resources" DESTINATION "${CMAKE_BINARY_DIR}")
-file(RENAME "${CMAKE_BINARY_DIR}/test-resources" "${CMAKE_BINARY_DIR}/resources")
-file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/../resources/registers" "${CMAKE_CURRENT_SOURCE_DIR}/../resources/regxml-dicts" DESTINATION "${CMAKE_BINARY_DIR}/resources")
+	foreach(UNIT_TEST_PATH ${UNIT_TESTS})
+		get_filename_component(UNIT_TEST_NAME ${UNIT_TEST_PATH} NAME_WE)
+		add_executable(${UNIT_TEST_NAME} ${UNIT_TEST_PATH})
+		target_link_libraries(${UNIT_TEST_NAME} PRIVATE ${PROJECT_NAME})
+		add_test(NAME ${UNIT_TEST_NAME} COMMAND ${UNIT_TEST_NAME} WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+	endforeach()
 
-foreach( UNIT_TEST_PATH ${UNIT_TESTS} )
-	get_filename_component(UNIT_TEST_NAME ${UNIT_TEST_PATH} NAME_WE)
+	# RegXMLDump must run to completion without error on each test MXF file
 
-    add_executable(${UNIT_TEST_NAME} ${UNIT_TEST_PATH} )
+	file(GLOB REGXMLDUMP_TEST_FILES "${CMAKE_CURRENT_SOURCE_DIR}/../test-resources/mxf-files/*.mxf")
 
-    target_link_libraries( ${UNIT_TEST_NAME} regxmllibc ${XercesC_LIBRARY})
-	add_test(NAME ${UNIT_TEST_NAME} COMMAND ${UNIT_TEST_NAME} WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
-endforeach( UNIT_TEST_PATH ${UNIT_TESTS} )
+	foreach(MXF_PATH ${REGXMLDUMP_TEST_FILES})
+		get_filename_component(MXF_NAME ${MXF_PATH} NAME)
+		add_test(NAME RegXMLDump_${MXF_NAME}
+			COMMAND RegXMLDump -d resources/regxml-dicts -i resources/mxf-files/${MXF_NAME}
+			WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+	endforeach()
 
-# RegXMLDump must run to completion without error on each test MXF file
-
-file( GLOB REGXMLDUMP_TEST_FILES "${CMAKE_CURRENT_SOURCE_DIR}/../test-resources/mxf-files/*.mxf" )
-
-foreach( MXF_PATH ${REGXMLDUMP_TEST_FILES} )
-	get_filename_component(MXF_NAME ${MXF_PATH} NAME)
-	add_test(NAME RegXMLDump_${MXF_NAME}
-		COMMAND RegXMLDump -d resources/regxml-dicts -i resources/mxf-files/${MXF_NAME}
-		WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
-endforeach( MXF_PATH ${REGXMLDUMP_TEST_FILES} )
+endif()
 
 #install
 
-install(DIRECTORY src/main/cpp/com DESTINATION include FILES_MATCHING PATTERN "*.h")
+install(TARGETS ${PROJECT_NAME} EXPORT ${PROJECT_NAME}Targets)
+install(DIRECTORY src/main/cpp/com DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} FILES_MATCHING PATTERN "*.h")
+
+# find_package(regxmllibc) and link to regxmllibc::regxmllibc
+
+set(CONFIG_INSTALL_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME})
+install(EXPORT ${PROJECT_NAME}Targets NAMESPACE ${PROJECT_NAME}:: DESTINATION ${CONFIG_INSTALL_DIR})
+configure_package_config_file(${PROJECT_NAME}Config.cmake.in
+	"${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake"
+	INSTALL_DESTINATION ${CONFIG_INSTALL_DIR}
+)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake" DESTINATION ${CONFIG_INSTALL_DIR})

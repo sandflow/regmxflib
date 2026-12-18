@@ -1,0 +1,8 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(XercesC)
+
+include("${CMAKE_CURRENT_LIST_DIR}/regxmllibcTargets.cmake")
+
+check_required_components(regxmllibc)
