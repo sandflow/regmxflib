@@ -78,3 +78,21 @@ jobs:
         cd cpp/build
         make
         ctest
+
+  cpp_build_windows:
+    name: Test C++ (Windows, vcpkg)
+
+    runs-on: windows-latest
+
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'pull_request'
+
+    steps:
+    - name: Checkout repo
+      uses: actions/checkout@v3
+    - name: Test C++
+      shell: pwsh
+      # vcpkg is preinstalled on GitHub-hosted runners; it installs the dependencies listed in cpp/vcpkg.json
+      run: |
+        cmake -B cpp/build -S cpp -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+        cmake --build cpp/build --config Release
+        ctest --test-dir cpp/build -C Release --output-on-failure
